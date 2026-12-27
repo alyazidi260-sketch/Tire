@@ -319,11 +319,12 @@ async function loadFromCloud(){
     const { data: items } = await sb.from('tire_items').select('*').order('created_at', { ascending: false });
     const { data: moves } = await sb.from('tire_moves').select('*').order('id', { ascending: false }).limit(200);
     if(items){
-        if(items.length === 0){
-            const rows = defaultTireData.map(([size, price, brand, qty, year], idx) => ({
+        if(items.length === 0){  
+                        const rows = defaultTireData.map((row, idx) => ({
                 id: 't_' + idx + '_' + Date.now().toString(36),
-                size, brand, model: '', year: Number(year), qty, price, min_qty: 5, notes: ''
+                size: row[0], brand: String(row[4] || row[2]), model: '', year: 2026, qty: 0, price: Number(row[1]) || 0, min_qty: 5, notes: ''
             }));
+            
             await sb.from('tire_items').insert(rows);
             const { data: fresh } = await sb.from('tire_items').select('*');
             tireData = fresh || [];
@@ -411,7 +412,9 @@ async function addItem(){
     const year = Number(document.getElementById('newYear').value);
     if(!size || !brand) return alert('أدخل المقاس والعلامة!');
     showSync(true);
-    await sb.from('tire_items').insert([{ id: 't_' + Date.now().toString(36), size, brand, model: '', year, qty, price, min_qty: 5, notes: '' }]);
+    const { error } = await sb.from('tire_items').insert([{ id: 't_' + Date.now().toString(36), size, brand, model: '', year, qty, price, min_qty: 5, notes: '' }]);
+if(error){ showSync(false); return alert('خطأ السحابة: ' + error.message); }
+    
     document.getElementById('newSize').value = '';
     document.getElementById('newPrice').value = '';
     document.getElementById('newBrand').value = '';
