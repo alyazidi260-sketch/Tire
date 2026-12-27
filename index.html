@@ -355,3 +355,151 @@ function searchTire(){
     const q = document.getElementById('searchInput').value.trim().toLowerCase();
     const container = document.getElementById('searchResults');
     const notFound = document.getElementById('notFound');
+    if(!q){ container.innerHTML = ''; notFound.style.display = 'none'; return; }
+    const matches = tireData.filter(i => i.size.toLowerCase().includes(q) || i.brand.toLowerCase().includes(q) || String(i.year).includes(q));
+    if(matches.length === 0){ container.innerHTML = ''; notFound.style.display = 'block'; return; }
+    notFound.style.display = 'none';
+    let html = `<div class="search-result-count">🔍 تم العثور على ${matches.length} نتيجة</div>`;
+    matches.forEach((item, idx) => {
+        const vatPrice = Math.round(Number(item.price) * 1.15);
+        html += `<div class="result-item">
+            <span class="size">${idx+1}. ${item.size}</span>
+            <span class="brand"><span class="badge ${getBrandClass(item.brand)}">${item.brand}</span> <span class="year-badge">📅 ${item.year}</span></span>
+            <span class="price-box">
+                <div class="price-base">💰 أساسي: ${item.price} ريال</div>
+                <div class="price-vat">🛒 شامل 15%: ${vatPrice} ريال</div>
+                <div class="stock-badge ${getStockClass(item.qty)}">${getStockText(item.qty)}</div>
+                <div style="margin-top:6px;">
+                    <button class="action-btn sell" onclick="sellItem('${item.id}')">🔻 بيع</button>
+                    <button class="action-btn add" onclick="addStock('${item.id}')">➕ إضافة</button>
+                    <button class="action-btn edit" onclick="openEditModal('${item.id}')">✏️ تعديل</button>
+                    <button class="action-btn delete" onclick="deleteItem('${item.id}')">🗑️</button>
+                </div>
+            </span>
+        </div>`;
+    });
+    container.innerHTML = html;
+}
+
+async function sellItem(id){
+    const item = tireData.find(x => x.id === id);
+    if(!item || item.qty <= 0) return alert('الكمية غير متوفرة!');
+    const vatPrice = Math.round(Number(item.price) * 1.15);
+    showSync(true);
+    await sb.from('tire_items').update({ qty: item.qty - 1 }).eq('id', id);
+    await sb.from('tire_moves').insert([{
+        move_date: new Date().toLocaleString('ar-SA'), type: 'بيع (شامل الضريبة)',
+        item_id: id, item_name: `${item.size} - ${item.brand} (${item.year})`,
+        qty: 1, after_qty: item.qty - 1, total_price: vatPrice
+    }]);
+    await loadFromCloud();
+}
+
+async function addStock(id){
+    const item = tireData.find(x => x.id === id);
+    if(!item) return;
+    showSync(true);
+    await sb.from('tire_items').update({ qty: item.qty + 1 }).eq('id', id);
+    await loadFromCloud();
+}
+
+async function addItem(){
+    const size = document.getElementById('newSize').value.trim();
+    const price = Number(document.getElementById('newPrice').value) || 0;
+    const brand = document.getElementById('newBrand').value.trim();
+    const qty = Number(document.getElementById('newQuantity').value) || 0;
+    const year = Number(document.getElementById('newYear').value);
+    if(!size || !brand) return alert('أدخل المقاس والعلامة!');
+    showSync(true);
+    await sb.from('tire_items').insert([{ id: 't_' + Date.now().toString(36), size, brand, model: '', year, qty, price, min_qty: 5, notes: '' }]);
+    document.getElementById('newSize').value = '';
+    document.getElementById('newPrice').value = '';
+    document.getElementById('newBrand').value = '';
+    document.getElementById('newQuantity').value = '0';
+    await loadFromCloud();
+    alert('تم حفظ الصنف في السحابة ✅');
+}
+
+function openEditModal(id){
+    const item = tireData.find(x => x.id === id);
+    if(!item) return;
+    editingId = id;
+    document.getElementById('editPrice').value = item.price;
+    document.getElementById('editQuantity').value = item.qty;
+    document.getElementById('editModal').classList.add('active');
+}
+function closeModal(){ document.getElementById('editModal').classList.remove('active'); }
+
+async function saveEdit(){
+    const price = Number(document.getElementById('editPrice').value) || 0;
+    const qty = Number(document.getElementById('editQuantity').value) || 0;
+    showSync(true); closeModal();
+    await sb.from('tire_items').update({ price, qty }).eq('id', editingId);
+    await loadFromCloud();
+}
+
+async function deleteItem(id){
+    if(!confirm('حذف الصنف من السحابة نهائياً؟')) return;
+    showSync(true);
+    await sb.from('tire_items').delete().eq('id', id);
+    await loadFromCloud();
+}
+
+function filterInventory(yr, btn){
+    currentFilter = yr;
+    document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+    if(btn) btn.classList.add('active');
+    renderInventory();
+}
+
+function renderInventory(){
+    const list = currentFilter === 'all' ? tireData : tireData.filter(i => String(i.year) === currentFilter);
+    let html = `<table><thead><tr><th>المقاس</th><th>العلامة</th><th>السنة</th><th>أساسي</th><th>شامل 15%</th><th>الكمية</th><th>إجراءات</th></tr></thead><tbody>`;
+    list.forEach(i => {
+        const vat = Math.round(Number(i.price) * 1.15);
+        html += `<tr><td><b>${i.size}</b></td><td>${i.brand}</td><td>${i.year}</td><td>${i.price}</td><td><b>${vat}</b></td><td>${i.qty}</td>
+        <td><button class="action-btn sell" onclick="sellItem('${i.id}')">🔻</button><button class="action-btn add" onclick="addStock('${i.id}')">➕</button><button class="action-btn edit" onclick="openEditModal('${i.id}')">✏️</button></td></tr>`;
+    });
+    html += '</tbody></table>';
+    document.getElementById('inventoryList').innerHTML = html;
+}
+
+function sendWA(name, qty, total, date){
+    const msg = `🧾 *فاتورة مبيعات - مستودع الكفرات*\n*الصنف:* ${name}\n*الكمية:* ${qty}\n*الإجمالي شامل الضريبة:* ${total} ريال\n*التاريخ:* ${date}`;
+    window.open('https://wa.me' + encodeURIComponent(msg), '_blank');
+}
+
+function renderSales(){
+    let html = `<table><thead><tr><th>التاريخ</th><th>الصنف</th><th>الكمية</th><th>الإجمالي</th><th>واتساب</th></tr></thead><tbody>`;
+    salesData.forEach(s => {
+        html += `<tr><td>${s.move_date}</td><td>${s.item_name}</td><td>${s.qty}</td><td><b>${s.total_price} ريال</b></td>
+        <td><button class="action-btn add" onclick="sendWA('${s.item_name}',${s.qty},${s.total_price},'${s.move_date}')">إرسال</button></td></tr>`;
+    });
+    html += '</tbody></table>';
+    document.getElementById('salesList').innerHTML = html;
+}
+
+async function clearSales(){
+    if(!confirm('مسح سجل المبيعات بالكامل؟')) return;
+    showSync(true);
+    await sb.from('tire_moves').delete().neq('id', 0);
+    await loadFromCloud();
+}
+
+function showTab(name, btn){
+    document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    document.getElementById('tab-' + name).classList.add('active');
+    if(btn) btn.classList.add('active');
+}
+
+function exportData(){
+    const rows = [['المقاس','العلامة','السنة','الأساسي','شامل الضريبة','الكمية'], ...tireData.map(i => [i.size, i.brand, i.year, i.price, Math.round(i.price*1.15), i.qty])];
+    const csv = '\uFEFF' + rows.map(r => r.join(',')).join('\n');
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], {type:'text/csv;charset=utf-8'})); a.download = 'tire-cloud.csv'; a.click();
+}
+
+checkAuth();
+</script>
+</body>
+</html>
