@@ -382,19 +382,30 @@ function searchTire(){
     container.innerHTML = html;
 }
 
-async function sellItem(id){
+    async function sellItem(id){
     const item = tireData.find(x => x.id === id);
     if(!item || item.qty <= 0) return alert('الكمية غير متوفرة!');
-    const vatPrice = Math.round(Number(item.price) * 1.15);
+    const qtyInput = prompt(`كمية البيع من مقاس (${item.size}):\n(المتوفر حالياً: ${item.qty})`, '1');
+    if(qtyInput === null) return;
+    const sellQty = Number(qtyInput);
+    if(!sellQty || sellQty <= 0 || sellQty > item.qty) return alert('الكمية غير صحيحة أو أكبر من المتوفر!');
+    
+    const invNo = prompt('أدخل رقم فاتورة Odoo أو أمر الشراء:', '');
+    if(invNo === null) return;
+    const cleanInv = invNo.trim() || 'بدون رقم';
+
+    const vatPrice = Math.round(Number(item.price) * 1.15) * sellQty;
     showSync(true);
-    await sb.from('tire_items').update({ qty: item.qty - 1 }).eq('id', id);
+    await sb.from('tire_items').update({ qty: item.qty - sellQty }).eq('id', id);
     await sb.from('tire_moves').insert([{
-        move_date: new Date().toLocaleString('ar-SA'), type: 'بيع (شامل الضريبة)',
+        move_date: new Date().toLocaleString('ar-SA'), type: 'بيع',
         item_id: id, item_name: `${item.size} - ${item.brand} (${item.year})`,
-        qty: 1, after_qty: item.qty - 1, total_price: vatPrice
+        qty: sellQty, after_qty: item.qty - sellQty, total_price: vatPrice,
+        invoice_no: cleanInv
     }]);
     await loadFromCloud();
 }
+    
 
 async function addStock(id){
     const item = tireData.find(x => x.id === id);
@@ -467,20 +478,35 @@ function renderInventory(){
     document.getElementById('inventoryList').innerHTML = html;
 }
 
-function sendWA(name, qty, total, date){
-    const msg = `🧾 *فاتورة مبيعات - مستودع الكفرات*\n*الصنف:* ${name}\n*الكمية:* ${qty}\n*الإجمالي شامل الضريبة:* ${total} ريال\n*التاريخ:* ${date}`;
-    window.open('https://wa.me' + encodeURIComponent(msg), '_blank');
-}
+    function sendWA(name, qty, total, date, inv){
+    const msg = [
+        '🧾 *سند تسليم / فاتورة مبيعات*',
+        '━━━━━━━━━━━━━━━━━━',
+        `🔢 *رقم الفاتورة / أمر الشراء:* ${inv || '—'}`,
+        `🚗 *الصنف:* ${name}`,
+        `📦 *الكمية:* ${qty} حبة`,
+        `💰 *الإجمالي شامل الضريبة (15%):* ${total} ريال`,
+        `📅 *التاريخ:* ${date}`,
+        '━━━━━━━━━━━━━━━━━━',
+        'شكراً لتعاملكم معنا 🌹'
+    ].join('\n');
+            const waUrl = ['https:', '', 'api.whatsapp.com', 'send?text=' + encodeURIComponent(msg)].join('/');
+        
+    window.location.href = waUrl;
+    }
+    
 
 function renderSales(){
-    let html = `<table><thead><tr><th>التاريخ</th><th>الصنف</th><th>الكمية</th><th>الإجمالي</th><th>واتساب</th></tr></thead><tbody>`;
+    let html = `<table><thead><tr><th>رقم الفاتورة</th><th>التاريخ</th><th>الصنف</th><th>الكمية</th><th>الإجمالي</th><th>واتساب</th></tr></thead><tbody>`;
     salesData.forEach(s => {
-        html += `<tr><td>${s.move_date}</td><td>${s.item_name}</td><td>${s.qty}</td><td><b>${s.total_price} ريال</b></td>
-        <td><button class="action-btn add" onclick="sendWA('${s.item_name}',${s.qty},${s.total_price},'${s.move_date}')">إرسال</button></td></tr>`;
+        const inv = s.invoice_no || '—';
+        html += `<tr><td><b>${inv}</b></td><td>${s.move_date}</td><td>${s.item_name}</td><td>${s.qty}</td><td><b>${s.total_price} ريال</b></td>
+        <td><button class="action-btn add" onclick="sendWA('${s.item_name}',${s.qty},${s.total_price},'${s.move_date}','${inv}')">إرسال</button></td></tr>`;
     });
     html += '</tbody></table>';
     document.getElementById('salesList').innerHTML = html;
 }
+
 
 async function clearSales(){
     if(!confirm('مسح سجل المبيعات بالكامل؟')) return;
