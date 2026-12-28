@@ -99,6 +99,8 @@
         <button class="tab-btn active" onclick="showTab('search', this)">🔍 بحث</button>
         <button class="tab-btn" onclick="showTab('add', this)">➕ إضافة</button>
         <button class="tab-btn" onclick="showTab('inventory', this)">📦 المخزون</button>
+                <button class="tab-btn" onclick="showTab('stockonly', this)">📋 جرد المستودع</button>
+        
         <button class="tab-btn" onclick="showTab('sales', this)">📊 المبيعات</button>
         <button class="tab-btn" onclick="exportData()">📥 تصدير</button>
     </div>
@@ -137,7 +139,12 @@
         </div>
         <div class="table-wrap" id="inventoryList"></div>
     </div>
-
+    <div id="tab-stockonly" class="tab-content">
+        <h3 style="margin-bottom:15px;">📋 جرد المستودع (كميات فقط - بدون أسعار)</h3>
+        <input type="text" class="search-box" id="stockSearch" placeholder="ابحث بالمقاس أو العلامة أو السنة..." oninput="renderStockOnly()">
+        <div class="table-wrap" id="stockOnlyList"></div>
+    </div>
+    
     <div id="tab-sales" class="tab-content">
         <h3 style="margin-bottom:15px;">📊 سجل المبيعات والحركات</h3>
         <div class="table-wrap" id="salesList"></div>
@@ -158,6 +165,18 @@
         </div>
     </div>
 </div>
+    <div id="exportModal" class="modal">
+        <div class="modal-content" style="text-align:center;">
+            <h3>📥 اختر نوع التقرير للتصدير (Excel)</h3>
+            <p style="color:#6b7a8a;font-size:13px;margin-bottom:15px;">سيتم تنزيل الملف بصيغة CSV متوافقة مع Excel بالعربية</p>
+            <div style="display:flex;flex-direction:column;gap:10px;">
+                <button class="btn-primary" style="background:#1a3a5c;" onclick="exportInventoryCSV()">📦 جرد المخزون والكميات (بالأسعار)</button>
+                <button class="btn-primary" style="background:#0077be;" onclick="exportStockOnlyCSV()">📋 جرد المستودع (كميات فقط بدون أسعار)</button>
+                <button class="btn-primary" style="background:#16834b;" onclick="exportSalesCSV()">📊 سجل المبيعات وفواتير Odoo</button>
+                <button class="btn-primary" style="background:#9e9e9e;" onclick="closeExportModal()">❌ إلغاء</button>
+            </div>
+        </div>
+    </div>
 
 <script>
 const SUPABASE_URL = 'https://hrpqtacpjrodhnbawmaq.supabase.co';
@@ -336,6 +355,8 @@ async function loadFromCloud(){
     showSync(false);
     renderInventory();
     renderSales();
+        renderStockOnly();
+    
     searchTire();
 }
 
@@ -522,10 +543,77 @@ function showTab(name, btn){
     if(btn) btn.classList.add('active');
 }
 
-function exportData(){
-    const rows = [['المقاس','العلامة','السنة','الأساسي','شامل الضريبة','الكمية'], ...tireData.map(i => [i.size, i.brand, i.year, i.price, Math.round(i.price*1.15), i.qty])];
-    const csv = '\uFEFF' + rows.map(r => r.join(',')).join('\n');
-    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], {type:'text/csv;charset=utf-8'})); a.download = 'tire-cloud.csv'; a.click();
+function renderStockOnly(){
+    const q = (document.getElementById('stockSearch')?.value || '').trim().toLowerCase();
+    const list = q ? tireData.filter(i => i.size.toLowerCase().includes(q) || i.brand.toLowerCase().includes(q) || String(i.year).includes(q)) : tireData;
+    
+    let html = `<table><thead><tr><th>#</th><th>المقاس</th><th>العلامة</th><th>سنة الصنع</th><th>الكمية المتوفرة</th><th>حركة سريعة</th></tr></thead><tbody>`;
+    list.forEach((i, idx) => {
+        const badgeClass = getStockClass(i.qty);
+        html += `<tr>
+            <td>${idx + 1}</td>
+            <td><b>${i.size}</b></td>
+            <td>${i.brand}</td>
+            <td>${i.year}</td>
+            <td><span class="stock-badge ${badgeClass}">${i.qty} حبة</span></td>
+            <td>
+                <button class="action-btn add" onclick="addStock('${i.id}')">➕ استلام</button>
+                <button class="action-btn sell" onclick="sellItem('${i.id}')">🔻 صرف</button>
+            </td>
+        </tr>`;
+    });
+    html += '</tbody></table>';
+    const box = document.getElementById('stockOnlyList');
+    if(box) box.innerHTML = html;
+}
+
+function exportData(){ document.getElementById('exportModal').classList.add('active'); }
+function closeExportModal(){ document.getElementById('exportModal').classList.remove('active'); }
+
+function downloadCSV(rows, filename){
+    const csv = '\uFEFF' + rows.map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], {type: 'text/csv;charset=utf-8'}));
+    a.download = filename;
+    a.click();
+    closeExportModal();
+}
+
+function exportInventoryCSV(){
+    let totalQty = 0, totalVal = 0;
+    const rows = [['المقاس', 'العلامة', 'سنة الصنع', 'السعر الأساسي', 'شامل الضريبة 15%', 'الكمية المتوفرة', 'إجمالي القيمة']];
+    tireData.forEach(i => {
+        const vat = Math.round(Number(i.price) * 1.15);
+        const rowVal = vat * Number(i.qty);
+        totalQty += Number(i.qty);
+        totalVal += rowVal;
+        rows.push([i.size, i.brand, i.year, i.price, vat, i.qty, rowVal]);
+    });
+    rows.push(['الإجمالي الكلي', '', '', '', '', totalQty, totalVal]);
+    downloadCSV(rows, `جرد-المخزون-${new Date().toISOString().slice(0,10)}.csv`);
+}
+
+function exportStockOnlyCSV(){
+    let totalQty = 0;
+    const rows = [['المقاس', 'العلامة', 'سنة الصنع', 'الكمية المتوفرة']];
+    tireData.forEach(i => {
+        totalQty += Number(i.qty);
+        rows.push([i.size, i.brand, i.year, i.qty]);
+    });
+    rows.push(['إجمالي الكميات', '', '', totalQty]);
+    downloadCSV(rows, `جرد-المستودع-كميات-${new Date().toISOString().slice(0,10)}.csv`);
+}
+
+function exportSalesCSV(){
+    let totalSold = 0, totalMoney = 0;
+    const rows = [['رقم الفاتورة / Odoo', 'التاريخ', 'الصنف', 'الكمية المباعة', 'الإجمالي شامل الضريبة']];
+    salesData.forEach(s => {
+        totalSold += Number(s.qty);
+        totalMoney += Number(s.total_price);
+        rows.push([s.invoice_no || '—', s.move_date, s.item_name, s.qty, s.total_price]);
+    });
+    rows.push(['الإجمالي الكلي', '', '', totalSold, totalMoney]);
+    downloadCSV(rows, `تقرير-المبيعات-${new Date().toISOString().slice(0,10)}.csv`);
 }
 
 checkAuth();
